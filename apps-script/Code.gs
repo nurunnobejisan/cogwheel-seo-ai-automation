@@ -174,9 +174,12 @@ function extractPdfsWithGemini() {
     '{',
     '  "identified_source": "string (e.g. SEMrush Organic Research, SEMrush Backlinks, Visibility Suite, GA4, GSC, Unknown)",',
     '  "reporting_period": "string or null",',
+    '  "organic_trend": { "current_monthly_traffic": number|null, "yoy_prev_traffic": number|null, "yoy_change_pct": number|null },',
     '  "keywords": { "total": number|null, "brand": number|null, "non_brand": number|null, "rank_1_3": number|null, "rank_4_10": number|null, "rank_11_20": number|null, "rank_21_100": number|null },',
     '  "backlinks": { "referring_domains": number|null, "total_backlinks": number|null, "authority_score": number|null },',
+    '  "competitors": [ { "hotel": "string", "est_traffic": number|null, "ranking_keywords": number|null, "top10_keywords": number|null, "referring_domains": number|null, "total_backlinks": number|null, "ai_visibility_pct": number|null, "is_client": boolean } ],',
     '  "ai_visibility": [ { "platform": "string", "visibility_pct": number|null, "mentions": number|null, "sentiment": "string|null" } ],',
+    '  "share_of_voice": [ { "type": "comp_set|cited_domain", "name": "string", "value": number|null, "share_pct": number|null, "rank": number|null } ],',
     '  "notes": "short summary of data quality or unreadable tables"',
     '}'
   ].join('\n');
@@ -224,6 +227,21 @@ function extractPdfsWithGemini() {
       invSheet.getRange(idx + 2, 8).setValue(new Date().toISOString());
       invSheet.getRange(idx + 2, 9).setValue(data.notes || '');
 
+      // Organic trend summary
+      if (data.organic_trend && data.organic_trend.current_monthly_traffic !== null) {
+        const orgSheet = ss.getSheetByName('Organic_Data');
+        orgSheet.appendRow([
+          data.reporting_period || 'Current',
+          data.organic_trend.current_monthly_traffic,
+          data.organic_trend.current_monthly_traffic,
+          data.keywords?.total ?? '',
+          data.identified_source || 'AI Extract',
+          filename,
+          'AI Extract',
+          'REVIEW REQUIRED'
+        ]);
+      }
+
       // Append extracted keyword summary rows (preserve original values)
       if (data.keywords) {
         const kwSheet = ss.getSheetByName('Keyword_Summary');
@@ -243,6 +261,37 @@ function extractPdfsWithGemini() {
         });
       }
 
+      // Backlink summary
+      if (data.backlinks) {
+        const blSheet = ss.getSheetByName('Backlink_Data');
+        if (data.backlinks.referring_domains !== null && data.backlinks.referring_domains !== undefined) {
+          blSheet.appendRow(['Referring Domains', data.backlinks.authority_score ?? '', 'Summary', data.backlinks.referring_domains, '', '', filename, 'AI Extract', 'REVIEW REQUIRED']);
+        }
+        if (data.backlinks.total_backlinks !== null && data.backlinks.total_backlinks !== undefined) {
+          blSheet.appendRow(['Total Backlinks', data.backlinks.authority_score ?? '', 'Summary', data.backlinks.total_backlinks, '', '', filename, 'AI Extract', 'REVIEW REQUIRED']);
+        }
+      }
+
+      // Competitors
+      if (Array.isArray(data.competitors) && data.competitors.length > 0) {
+        const compSheet = ss.getSheetByName('Competitor_Data');
+        data.competitors.forEach(c => {
+          if (!c.hotel) return;
+          compSheet.appendRow([
+            c.hotel,
+            c.est_traffic ?? '',
+            c.ranking_keywords ?? '',
+            c.top10_keywords ?? '',
+            c.referring_domains ?? '',
+            c.total_backlinks ?? '',
+            c.ai_visibility_pct ?? '',
+            c.is_client ? 'TRUE' : 'FALSE',
+            filename,
+            'REVIEW REQUIRED'
+          ]);
+        });
+      }
+
       // Append extracted AI visibility rows
       if (Array.isArray(data.ai_visibility) && data.ai_visibility.length > 0) {
         const aiSheet = ss.getSheetByName('AI_Visibility');
@@ -251,6 +300,15 @@ function extractPdfsWithGemini() {
           const pct = item.visibility_pct;
           const vsTarget = (pct !== null && pct !== undefined) ? (pct >= 30 ? 'Meets' : 'Below') : 'MISSING';
           aiSheet.appendRow([item.platform, pct ?? '', item.mentions ?? '', item.sentiment ?? '', vsTarget, filename, 'AI Extract', 'REVIEW REQUIRED']);
+        });
+      }
+
+      // Share of Voice & Cited Domains
+      if (Array.isArray(data.share_of_voice) && data.share_of_voice.length > 0) {
+        const sovSheet = ss.getSheetByName('Share_of_Voice');
+        data.share_of_voice.forEach(s => {
+          if (!s.name) return;
+          sovSheet.appendRow([s.type || 'comp_set', s.name, s.value ?? '', s.share_pct ?? '', s.rank ?? '', filename, 'REVIEW REQUIRED']);
         });
       }
 
@@ -433,6 +491,23 @@ function generateBaselineReport() {
   }
   if (String(cfg.INCLUDE_APPENDIX_A3).toUpperCase() === 'FALSE' && slides.length >= 14) {
     slides[13].setSkipped(true);
+  }
+
+  // Auto-clean internal [TEAM: ...] instructions on final client-facing copy
+  if (String(cfg.REMOVE_TEAM_NOTES).toUpperCase() === 'TRUE') {
+    slides.forEach(slide => {
+      slide.getShapes().forEach(shape => {
+        try {
+          const textRange = shape.getText();
+          const txt = textRange.asString();
+          if (txt && txt.indexOf('[TEAM:') !== -1) {
+            shape.remove();
+          }
+        } catch (e) {
+          // Ignore shapes without text
+        }
+      });
+    });
   }
 
   pres.saveAndClose();
