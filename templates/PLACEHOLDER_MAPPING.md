@@ -1,6 +1,6 @@
 # 14-Slide Template Placeholder Mapping
 
-Use these standardized `{{PLACEHOLDER}}` tokens inside a **copy** of the Cogwheel Marketing Master Google Slides Template so the original deck remains untouched.
+Use these standardized `{{PLACEHOLDER}}` tokens inside a **copy** of the Master Google Slides Template so the original deck remains untouched.
 
 | Slide | Section | Key Placeholders | Automation Rule |
 | :--- | :--- | :--- | :--- |

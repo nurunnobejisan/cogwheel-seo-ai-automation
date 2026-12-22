@@ -1,6 +1,6 @@
-# Cogwheel Marketing — SEO & AI Visibility Baseline Report Automation
+# SEO & AI Visibility Baseline Report Automation
 
-A **100% free, semi-automated** workflow to transform uploaded client PDF reports (SEMrush, AI Visibility Suite, GA4, GSC, Brand Revenue) into a validated Google Sheets dataset and a client-ready **14-slide Cogwheel Marketing Baseline Google Slides deck + PDF**.
+A **100% free, semi-automated** workflow to transform uploaded client PDF reports (SEMrush, AI Visibility Suite, GA4, GSC, Brand Revenue) into a validated Google Sheets dataset and a client-ready **14-slide Baseline Google Slides deck + PDF**.
 
 ## Architecture
 
@@ -20,7 +20,7 @@ Google Slides (Populated Copy of Master Template) + Final PDF Export
 ## Repository Structure
 
 ```text
-cogwheel-seo-ai-automation/
+seo-ai-visibility-automation/
 ├── README.md
 ├── docs/
 │   └── MASTER_PROMPT.md        # Universal Master Prompt for PDF extraction, validation & reporting
@@ -54,8 +54,8 @@ cogwheel-seo-ai-automation/
 
 1. Create a new **Google Sheet** and go to **Extensions → Apps Script**.
 2. Copy `apps-script/Code.gs` into the Apps Script editor and save.
-3. Reload the Google Sheet. A new menu **`Cogwheel Automation`** will appear.
-4. Click **`Cogwheel Automation → 1. Setup 14-Tab Workbook`**.
+3. Reload the Google Sheet. A new menu **`Report Automation`** will appear.
+4. Click **`Report Automation → 1. Setup 14-Tab Workbook`**.
 5. In `Client_Info`, enter:
    - `MASTER_TEMPLATE_ID` (`19IvnNeoqFvyUl_hTrhfDJ9mYlhG1td8cYtS7caHa8sU` or your placeholder-enabled copy)
    - `INPUT_PDF_FOLDER_ID` (your Google Drive folder containing client PDFs)

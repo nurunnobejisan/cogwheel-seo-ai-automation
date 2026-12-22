@@ -1,5 +1,5 @@
 /**
- * Cogwheel Marketing — SEO & AI Visibility Baseline Report Automation
+ * SEO & AI Visibility Baseline Report Automation
  * 100% Free Semi-Auto Workflow: Google Drive PDFs -> Google Sheets Review -> Google Slides + PDF
  */
 
@@ -22,7 +22,7 @@ const TABS = [
 
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('Cogwheel Automation')
+    .createMenu('Report Automation')
     .addItem('1. Setup 14-Tab Workbook', 'setupWorkbook')
     .addItem('2. Inventory PDFs from Drive', 'inventoryPdfs')
     .addItem('3. Run Validation Checks', 'runValidationChecks')
