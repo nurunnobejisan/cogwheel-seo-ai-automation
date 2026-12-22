@@ -517,20 +517,118 @@ function generateBaselineReport() {
     });
   }
 
+  const leftoverTokens = findLeftoverTokens_(pres);
   pres.saveAndClose();
 
   const pdfBlob = DriveApp.getFileById(copyFile.getId()).getAs(MimeType.PDF).setName(`${copyName}.pdf`);
   const pdfFile = outputFolder.createFile(pdfBlob);
+  const runStatus = isDraft ? 'DRAFT_WITH_WARNINGS' : (leftoverTokens.length > 0 ? 'REVIEW REQUIRED' : 'VERIFIED');
 
   ss.getSheetByName('Generation_Log').appendRow([
     new Date().toISOString(),
     'GENERATE_REPORT',
     copyFile.getUrl(),
     pdfFile.getUrl(),
-    criticals.length === 0 ? 'VERIFIED' : 'DRAFT_WITH_WARNINGS',
-    `Generated ${copyName}`
+    runStatus,
+    `Generated ${copyName}${leftoverTokens.length ? ' | Leftover tokens: ' + leftoverTokens.join(', ') : ''}`
   ]);
 
-  updateDashboard_('Last Generated Report', copyFile.getUrl(), criticals.length === 0 ? 'VERIFIED' : 'REVIEW REQUIRED', pdfFile.getUrl());
-  ui.alert(`Report generated!\n\nSlides: ${copyFile.getUrl()}\nPDF: ${pdfFile.getUrl()}`);
+  updateDashboard_(
+    'Last Generated Report',
+    copyFile.getUrl(),
+    runStatus,
+    leftoverTokens.length ? `Leftover tokens: ${leftoverTokens.length}` : pdfFile.getUrl()
+  );
+  ui.alert(
+    `Report generated! (${runStatus})\n\nSlides: ${copyFile.getUrl()}\nPDF: ${pdfFile.getUrl()}` +
+    (leftoverTokens.length ? `\n\nLeftover placeholders (${leftoverTokens.length}): ${leftoverTokens.join(', ')}` : '')
+  );
+}
+
+/**
+ * Scans a presentation for any unreplaced {{PLACEHOLDER}} tokens.
+ */
+function findLeftoverTokens_(pres) {
+  const found = new Set();
+  pres.getSlides().forEach(slide => {
+    slide.getShapes().forEach(shape => {
+      try {
+        const txt = shape.getText().asString();
+        const matches = txt.match(/\{\{[^}]+\}\}/g);
+        if (matches) matches.forEach(m => found.add(m));
+      } catch (e) {
+        // Ignore shapes without text
+      }
+    });
+  });
+  return Array.from(found);
+}
+
+/**
+ * Web App Endpoint (doPost): connects the Vercel UI ("Generate New Copy")
+ * directly to Google Slides so a new copy is created from the pasted Template URL.
+ * Deploy via Apps Script: Deploy -> New deployment -> Web app.
+ */
+function doPost(e) {
+  try {
+    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const templateId = String(body.templateId || '').trim();
+    if (!templateId) {
+      return jsonResponse_({ ok: false, error: 'Missing required field: templateId' });
+    }
+
+    const clientName = String(body.clientName || 'Untitled Client').trim();
+    const baselineDate = String(body.baselineDate || new Date().toISOString().slice(0, 10)).trim();
+    const copyTitle = String(body.newCopyTitle || `${clientName} — Baseline Report (${baselineDate})`).trim();
+
+    const cfg = getClientConfig_();
+    const templateFile = DriveApp.getFileById(templateId);
+    const copyFile = cfg.OUTPUT_FOLDER_ID
+      ? templateFile.makeCopy(copyTitle, DriveApp.getFolderById(cfg.OUTPUT_FOLDER_ID))
+      : templateFile.makeCopy(copyTitle);
+
+    const pres = SlidesApp.openById(copyFile.getId());
+    pres.replaceAllText('{{HOTEL_NAME}}', clientName);
+    pres.replaceAllText('{{BASELINE_DATE}}', baselineDate);
+
+    // Optional explicit replacements object from UI/API callers
+    if (body.replacements && typeof body.replacements === 'object') {
+      Object.keys(body.replacements).forEach(token => {
+        pres.replaceAllText(token, String(body.replacements[token] ?? ''));
+      });
+    }
+
+    const leftoverTokens = findLeftoverTokens_(pres);
+    pres.saveAndClose();
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const logSheet = ss.getSheetByName('Generation_Log');
+    if (logSheet) {
+      logSheet.appendRow([
+        new Date().toISOString(),
+        'WEBAPP_NEW_COPY',
+        copyFile.getUrl(),
+        '',
+        leftoverTokens.length > 0 ? 'REVIEW REQUIRED' : 'DRAFT_CREATED',
+        `Template: ${templateId} | Leftover tokens: ${leftoverTokens.length}`
+      ]);
+    }
+
+    return jsonResponse_({
+      ok: true,
+      copyTitle,
+      slidesUrl: copyFile.getUrl(),
+      slidesId: copyFile.getId(),
+      leftoverTokens,
+      status: leftoverTokens.length > 0 ? 'REVIEW REQUIRED' : 'DRAFT_CREATED'
+    });
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: String(err.message || err) });
+  }
+}
+
+function jsonResponse_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
 }
