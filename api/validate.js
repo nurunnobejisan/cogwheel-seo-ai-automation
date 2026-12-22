@@ -1,20 +1,12 @@
 /**
  * Vercel Serverless Function: /api/validate
  * Strict validation engine for SEO & AI Visibility Baseline metrics.
- * Usage: POST /api/validate  JSON body: { total, brand, nonBrand, rankBuckets, aiVisibility, yoyChangePct }
+ * Usage: POST /api/validate
  */
 
-export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') return res.status(200).end();
+import { setCorsHeaders } from './crawl.js';
 
-  if (req.method !== 'POST') {
-    return res.status(405).json({ ok: false, error: 'Use POST with a JSON body.' });
-  }
-
-  const body = req.body || {};
+export function validateMetrics(body = {}) {
   const checks = [];
   let criticalCount = 0;
 
@@ -98,10 +90,44 @@ export default async function handler(req, res) {
     });
   }
 
-  return res.status(200).json({
+  // 5. Competitor Completeness Check (optional)
+  if (Array.isArray(body.competitors)) {
+    const expected = 3;
+    const ok = body.competitors.filter(Boolean).length === expected;
+    if (!ok) {
+      checks.push({
+        name: 'Competitor Set Completeness',
+        severity: 'WARNING',
+        status: 'MISSING',
+        expected: '3 competitors for Slide 7 benchmark',
+        actual: `${body.competitors.filter(Boolean).length} provided`,
+        action: 'Add all 3 tracked Visibility Suite competitors.'
+      });
+    } else {
+      checks.push({
+        name: 'Competitor Set Completeness',
+        severity: 'INFO',
+        status: 'VERIFIED',
+        expected: '3 competitors',
+        actual: '3 provided',
+        action: 'None'
+      });
+    }
+  }
+
+  return {
     ok: true,
     safeToGenerate: criticalCount === 0,
     criticalCount,
     checks
-  });
+  };
+}
+
+export default async function handler(req, res) {
+  setCorsHeaders(req, res);
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Use POST with a JSON body.' });
+  }
+  return res.status(200).json(validateMetrics(req.body || {}));
 }

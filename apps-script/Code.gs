@@ -202,10 +202,11 @@ function extractPdfsWithGemini() {
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
       };
 
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+      const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
       const res = UrlFetchApp.fetch(url, {
         method: 'post',
         contentType: 'application/json',
+        headers: { 'x-goog-api-key': apiKey },
         payload: JSON.stringify(payload),
         muteHttpExceptions: true
       });
@@ -458,19 +459,23 @@ function generateBaselineReport() {
     return;
   }
 
-  // Block if critical validation errors exist (allow user confirmation to override for drafts)
+  // Always run a fresh validation check against current sheet data
+  runValidationChecks();
+
+  // Block final generation if critical validation errors exist (explicit user choice for DRAFT)
   const valRows = ss.getSheetByName('Validation').getDataRange().getValues().slice(1);
   const criticals = valRows.filter(r => r[1] === 'CRITICAL' && (r[2] === 'CONFLICT' || r[2] === 'MISSING'));
-  if (criticals.length > 0) {
+  const isDraft = criticals.length > 0;
+  if (isDraft) {
     const resp = ui.alert(
       'Critical Validation Issues Found',
-      `There are ${criticals.length} CRITICAL validation issue(s). Generate a DRAFT anyway?`,
+      `There are ${criticals.length} CRITICAL validation issue(s). Generate a DRAFT copy anyway? (Final status will NOT be marked VERIFIED.)`,
       ui.ButtonSet.YES_NO
     );
     if (resp !== ui.Button.YES) return;
   }
 
-  const copyName = `${cfg.HOTEL_NAME} - SEO & AI Visibility Baseline (${cfg.BASELINE_DATE || 'Draft'})`;
+  const copyName = `${isDraft ? '[DRAFT] ' : ''}${cfg.HOTEL_NAME} - SEO & AI Visibility Baseline (${cfg.BASELINE_DATE || 'Draft'})`;
   const outputFolder = DriveApp.getFolderById(cfg.OUTPUT_FOLDER_ID);
   const copyFile = DriveApp.getFileById(cfg.MASTER_TEMPLATE_ID).makeCopy(copyName, outputFolder);
   const pres = SlidesApp.openById(copyFile.getId());
@@ -484,13 +489,15 @@ function generateBaselineReport() {
     }
   });
 
-  // Hide optional slides if configured
+  // Hide optional slides only when template matches the documented 14-slide order
   const slides = pres.getSlides();
-  if (String(cfg.INCLUDE_SLIDE_10).toUpperCase() === 'FALSE' && slides.length >= 10) {
-    slides[9].setSkipped(true);
-  }
-  if (String(cfg.INCLUDE_APPENDIX_A3).toUpperCase() === 'FALSE' && slides.length >= 14) {
-    slides[13].setSkipped(true);
+  if (slides.length === 14) {
+    if (String(cfg.INCLUDE_SLIDE_10).toUpperCase() === 'FALSE') {
+      slides[9].setSkipped(true);
+    }
+    if (String(cfg.INCLUDE_APPENDIX_A3).toUpperCase() === 'FALSE') {
+      slides[13].setSkipped(true);
+    }
   }
 
   // Auto-clean internal [TEAM: ...] instructions on final client-facing copy
