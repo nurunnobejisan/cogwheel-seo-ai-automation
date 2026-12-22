@@ -230,8 +230,25 @@
       <span id="copyMsg" style="margin-left:10px;font-size:0.85rem;color:#86efac;"></span>
     </section>
 
+    <!-- Live Backend Crawler -->
+    <section class="card" style="margin-top:16px;">
+      <h2>
+        5. Live Site Crawler &amp; SEO Audit
+        <span style="font-size:0.8rem;color:var(--muted);font-weight:400;">Powered by /api/crawl</span>
+      </h2>
+      <div class="row" style="grid-template-columns: 1fr auto; align-items: end;">
+        <div>
+          <label for="crawlUrl">Target Website URL</label>
+          <input id="crawlUrl" placeholder="https://example.com" />
+        </div>
+        <button type="button" onclick="runCrawl()" style="margin-top:0;">Crawl URL</button>
+      </div>
+      <div id="crawlStatus" class="status">Enter a URL to inspect title, meta description, H1/H2, canonical, links, word count, image alt coverage &amp; JSON-LD schema.</div>
+      <pre id="crawlResult" style="display:none;margin-top:10px;background:#0d1428;border:1px solid var(--border);border-radius:8px;padding:12px;font-size:0.8rem;overflow-x:auto;color:#cbd5e1;"></pre>
+    </section>
+
     <footer>
-      100% Free Static Dashboard · Pairs with <code>apps-script/Code.gs</code> &amp; <code>docs/MASTER_PROMPT.md</code>
+      100% Free Static Dashboard + Serverless API · Pairs with <code>apps-script/Code.gs</code> &amp; <code>docs/MASTER_PROMPT.md</code>
     </footer>
   </div>
 
@@ -324,6 +341,36 @@
       const msg = document.getElementById('copyMsg');
       msg.textContent = 'Copied!';
       setTimeout(() => { msg.textContent = ''; }, 2000);
+    }
+
+    async function runCrawl() {
+      const target = document.getElementById('crawlUrl').value.trim() || document.getElementById('url').value.trim();
+      const status = document.getElementById('crawlStatus');
+      const out = document.getElementById('crawlResult');
+      if (!target) {
+        status.className = 'status warn';
+        status.textContent = 'Please enter a website URL first.';
+        return;
+      }
+      status.className = 'status';
+      status.textContent = `Crawling ${target} ...`;
+      out.style.display = 'none';
+      try {
+        const res = await fetch(`/api/crawl?url=${encodeURIComponent(target)}`);
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          status.className = 'status err';
+          status.textContent = data.error || 'Crawl failed.';
+          return;
+        }
+        status.className = data.checks.length === 0 ? 'status ok' : 'status warn';
+        status.textContent = `HTTP ${data.httpStatus} · ${data.elapsedMs}ms · Words: ${data.seo.wordCount} · H1: ${data.seo.h1Count} · JSON-LD: ${data.seo.jsonLdBlocks} · Issues: ${data.checks.length}`;
+        out.textContent = JSON.stringify(data, null, 2);
+        out.style.display = 'block';
+      } catch (err) {
+        status.className = 'status err';
+        status.textContent = 'Crawler endpoint (/api/crawl) is only active when deployed on Vercel.';
+      }
     }
 
     buildPrompt();
