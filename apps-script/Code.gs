@@ -57,7 +57,7 @@ function setupWorkbook() {
   const clientSheet = ss.getSheetByName('Client_Info');
   if (clientSheet.getLastRow() === 1) {
     const defaults = [
-      ['MASTER_TEMPLATE_ID', '19IvnNeoqFvyUl_hTrhfDJ9mYlhG1td8cYtS7caHa8sU', 'Original Google Slides template ID'],
+      ['MASTER_TEMPLATE_ID', '1wv4027VtcrWSAf3SCIzcG13V9nwLOmzm-fpw2CoUVy4', 'Placeholder-ready copy of the 14-slide template'],
       ['INPUT_PDF_FOLDER_ID', '', 'Google Drive folder ID with client PDFs'],
       ['OUTPUT_FOLDER_ID', '', 'Google Drive folder ID for generated Slides & PDF'],
       ['HOTEL_NAME', '', 'Client / Hotel Name'],

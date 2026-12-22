@@ -1,0 +1,11 @@
+[
+  {"op": "replace-all-text", "contains": "[HOTEL NAME]", "replace_text": "{{HOTEL_NAME}}"},
+  {"op": "replace-all-text", "contains": "[site URL or measured folder]", "replace_text": "{{WEBSITE_URL}}"},
+  {"op": "replace-all-text", "contains": "[Month DD, YYYY]", "replace_text": "{{BASELINE_DATE}}"},
+  {"op": "replace-all-text", "contains": "[BRAND.COM · BRAND] / [VANITY] / [INDEPENDENT]", "replace_text": "{{SITE_TYPE}}"},
+  {"op": "replace-all-text", "contains": "[Our hotel]", "replace_text": "{{HOTEL_NAME}}"},
+  {"op": "replace-all-text", "contains": "[Hotel]", "replace_text": "{{HOTEL_NAME}}"},
+  {"op": "replace-all-text", "contains": "[Competitor 1]", "replace_text": "{{COMPETITOR_1}}"},
+  {"op": "replace-all-text", "contains": "[Competitor 2]", "replace_text": "{{COMPETITOR_2}}"},
+  {"op": "replace-all-text", "contains": "[Competitor 3]", "replace_text": "{{COMPETITOR_3}}"}
+]
