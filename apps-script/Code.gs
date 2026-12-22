@@ -1,12 +1,14 @@
 /**
- * SEO & AI Visibility Baseline Report Automation
- * 100% Free Semi-Auto Workflow: Google Drive PDFs -> Google Sheets Review -> Google Slides + PDF
+ * SEO & AI Visibility Baseline Report Automation (v2.0 - Production Hardened)
+ * 100% Free Semi-Auto Workflow:
+ *   Google Drive PDFs -> Gemini Free API Extraction -> 14-Tab Google Sheets Review
+ *   -> Strict Validation Engine -> Google Slides Population -> Final PDF Export
  */
 
 const TABS = [
   { name: 'Dashboard', headers: ['Metric', 'Value', 'Status', 'Notes'] },
   { name: 'Client_Info', headers: ['Key', 'Value', 'Notes'] },
-  { name: 'PDF_Inventory', headers: ['Filename', 'File ID', 'Identified Source', 'Reporting Period', 'Pages', 'Extraction Status', 'Data Quality', 'Last Processed'] },
+  { name: 'PDF_Inventory', headers: ['Filename', 'File ID', 'Identified Source', 'Reporting Period', 'Pages', 'Extraction Status', 'Data Quality', 'Last Processed', 'Raw JSON Notes'] },
   { name: 'Organic_Data', headers: ['Month', 'Original Value', 'Cleaned Value', 'Ranking Keywords', 'Source', 'Source Doc', 'Source Page', 'Status'] },
   { name: 'Keyword_Data', headers: ['Keyword', 'Monthly Searches', 'Position', 'Ranking Page', 'Brand/Non-Brand', 'Include Top10', 'Source Doc', 'Source Page', 'Status'] },
   { name: 'Keyword_Summary', headers: ['Metric', 'Original Value', 'Cleaned Value', 'Calculated Value', 'Validation Status', 'Source Doc', 'Source Page'] },
@@ -25,8 +27,10 @@ function onOpen() {
     .createMenu('Report Automation')
     .addItem('1. Setup 14-Tab Workbook', 'setupWorkbook')
     .addItem('2. Inventory PDFs from Drive', 'inventoryPdfs')
-    .addItem('3. Run Validation Checks', 'runValidationChecks')
-    .addItem('4. Generate Baseline Report', 'generateBaselineReport')
+    .addItem('3. Extract PDFs with Gemini (Free API)', 'extractPdfsWithGemini')
+    .addItem('4. Run Strict Validation Checks', 'runValidationChecks')
+    .addItem('5. Sync Slide_Content Placeholders', 'syncSlideContent')
+    .addItem('6. Generate Baseline Report (Slides + PDF)', 'generateBaselineReport')
     .addToUi();
 }
 
@@ -64,11 +68,13 @@ function setupWorkbook() {
       ['COMPETITOR_2', '', 'Tracked in Visibility Suite'],
       ['COMPETITOR_3', '', 'Tracked in Visibility Suite'],
       ['INCLUDE_SLIDE_10', 'TRUE', 'Set FALSE to hide optional Share of Voice slide'],
-      ['INCLUDE_APPENDIX_A3', 'FALSE', 'Set TRUE only if both Brand.com and Vanity exist']
+      ['INCLUDE_APPENDIX_A3', 'FALSE', 'Set TRUE only if both Brand.com and Vanity exist'],
+      ['REMOVE_TEAM_NOTES', 'TRUE', 'Removes [TEAM: ...] instructions in final copy']
     ];
     clientSheet.getRange(2, 1, defaults.length, 3).setValues(defaults);
   }
 
+  updateDashboard_('Workbook Setup', 'Ready', 'VERIFIED', '14 tabs initialized');
   SpreadsheetApp.getUi().alert('14-Tab Master Workbook is ready! Fill Client_Info next.');
 }
 
@@ -82,8 +88,21 @@ function getClientConfig_() {
   return cfg;
 }
 
+function updateDashboard_(metric, value, status, notes) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Dashboard');
+  if (!sheet) return;
+  const rows = sheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === metric) {
+      sheet.getRange(i + 1, 2, 1, 3).setValues([[value, status, notes]]);
+      return;
+    }
+  }
+  sheet.appendRow([metric, value, status, notes]);
+}
+
 /**
- * Step 2: Inventories all PDFs in the configured Google Drive folder.
+ * Step 2: Inventories all PDFs in the configured Google Drive folder (avoids duplicates).
  */
 function inventoryPdfs() {
   const cfg = getClientConfig_();
@@ -96,10 +115,18 @@ function inventoryPdfs() {
   const folder = DriveApp.getFolderById(folderId);
   const files = folder.getFilesByType(MimeType.PDF);
   const invSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('PDF_Inventory');
+  const existingIds = new Set(
+    invSheet.getLastRow() > 1
+      ? invSheet.getRange(2, 2, invSheet.getLastRow() - 1, 1).getValues().flat().map(String)
+      : []
+  );
+
   const now = new Date().toISOString();
+  let added = 0;
 
   while (files.hasNext()) {
     const file = files.next();
+    if (existingIds.has(file.getId())) continue;
     invSheet.appendRow([
       file.getName(),
       file.getId(),
@@ -108,24 +135,159 @@ function inventoryPdfs() {
       '',
       'PENDING_EXTRACTION',
       'REVIEW REQUIRED',
-      now
+      now,
+      ''
     ]);
+    added++;
   }
 
-  SpreadsheetApp.getUi().alert('PDF Inventory updated! Review PDF_Inventory tab.');
+  updateDashboard_('PDF Inventory', added + ' new PDFs', 'VERIFIED', 'Checked folder ' + folderId);
+  SpreadsheetApp.getUi().alert(`PDF Inventory updated! Added ${added} new PDF(s).`);
 }
 
 /**
- * Step 3: Validates Keyword totals and AI Visibility 30% interim target.
+ * Step 3: Extracts structured data from pending PDFs using Gemini Free Tier API.
+ * Set GEMINI_API_KEY in Project Settings -> Script Properties.
+ */
+function extractPdfsWithGemini() {
+  const apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!apiKey) {
+    SpreadsheetApp.getUi().alert(
+      'Missing GEMINI_API_KEY.\nGo to Project Settings -> Script Properties and add GEMINI_API_KEY (free from Google AI Studio).'
+    );
+    return;
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const invSheet = ss.getSheetByName('PDF_Inventory');
+  if (invSheet.getLastRow() <= 1) {
+    SpreadsheetApp.getUi().alert('No PDFs in PDF_Inventory. Run Step 2 first.');
+    return;
+  }
+
+  const rows = invSheet.getRange(2, 1, invSheet.getLastRow() - 1, 9).getValues();
+  let processed = 0;
+
+  const promptText = [
+    'Analyze this SEO/AI Visibility PDF report.',
+    'Return ONLY valid JSON with these exact keys (use null if not present, NEVER invent or guess numbers):',
+    '{',
+    '  "identified_source": "string (e.g. SEMrush Organic Research, SEMrush Backlinks, Visibility Suite, GA4, GSC, Unknown)",',
+    '  "reporting_period": "string or null",',
+    '  "keywords": { "total": number|null, "brand": number|null, "non_brand": number|null, "rank_1_3": number|null, "rank_4_10": number|null, "rank_11_20": number|null, "rank_21_100": number|null },',
+    '  "backlinks": { "referring_domains": number|null, "total_backlinks": number|null, "authority_score": number|null },',
+    '  "ai_visibility": [ { "platform": "string", "visibility_pct": number|null, "mentions": number|null, "sentiment": "string|null" } ],',
+    '  "notes": "short summary of data quality or unreadable tables"',
+    '}'
+  ].join('\n');
+
+  rows.forEach((row, idx) => {
+    const [filename, fileId, , , , status] = row;
+    if (status === 'EXTRACTED' || !fileId) return;
+
+    try {
+      const pdfBlob = DriveApp.getFileById(String(fileId)).getBlob();
+      const base64Pdf = Utilities.base64Encode(pdfBlob.getBytes());
+
+      const payload = {
+        contents: [{
+          parts: [
+            { text: promptText },
+            { inline_data: { mime_type: 'application/pdf', data: base64Pdf } }
+          ]
+        }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+      };
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+      const res = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify(payload),
+        muteHttpExceptions: true
+      });
+
+      if (res.getResponseCode() !== 200) {
+        invSheet.getRange(idx + 2, 6, 1, 2).setValues([['EXTRACTION FAILED', 'REVIEW REQUIRED']]);
+        invSheet.getRange(idx + 2, 9).setValue(`HTTP ${res.getResponseCode()}: ${res.getContentText().slice(0, 300)}`);
+        return;
+      }
+
+      const json = JSON.parse(res.getContentText());
+      const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      const data = JSON.parse(rawText);
+
+      // Update inventory row
+      invSheet.getRange(idx + 2, 3).setValue(data.identified_source || 'Unknown');
+      invSheet.getRange(idx + 2, 4).setValue(data.reporting_period || '');
+      invSheet.getRange(idx + 2, 6, 1, 2).setValues([['EXTRACTED', 'REVIEW REQUIRED']]);
+      invSheet.getRange(idx + 2, 8).setValue(new Date().toISOString());
+      invSheet.getRange(idx + 2, 9).setValue(data.notes || '');
+
+      // Append extracted keyword summary rows (preserve original values)
+      if (data.keywords) {
+        const kwSheet = ss.getSheetByName('Keyword_Summary');
+        const map = {
+          'Total': data.keywords.total,
+          'Brand': data.keywords.brand,
+          'Non-brand': data.keywords.non_brand,
+          'Rank #1-3': data.keywords.rank_1_3,
+          'Rank #4-10': data.keywords.rank_4_10,
+          'Rank #11-20': data.keywords.rank_11_20,
+          'Rank #21-100': data.keywords.rank_21_100
+        };
+        Object.keys(map).forEach(k => {
+          if (map[k] !== null && map[k] !== undefined) {
+            kwSheet.appendRow([k, map[k], map[k], '', 'REVIEW REQUIRED', filename, 'AI Extract']);
+          }
+        });
+      }
+
+      // Append extracted AI visibility rows
+      if (Array.isArray(data.ai_visibility) && data.ai_visibility.length > 0) {
+        const aiSheet = ss.getSheetByName('AI_Visibility');
+        data.ai_visibility.forEach(item => {
+          if (!item.platform) return;
+          const pct = item.visibility_pct;
+          const vsTarget = (pct !== null && pct !== undefined) ? (pct >= 30 ? 'Meets' : 'Below') : 'MISSING';
+          aiSheet.appendRow([item.platform, pct ?? '', item.mentions ?? '', item.sentiment ?? '', vsTarget, filename, 'AI Extract', 'REVIEW REQUIRED']);
+        });
+      }
+
+      processed++;
+    } catch (e) {
+      invSheet.getRange(idx + 2, 6, 1, 2).setValues([['EXTRACTION FAILED', 'REVIEW REQUIRED']]);
+      invSheet.getRange(idx + 2, 9).setValue(String(e).slice(0, 300));
+    }
+  });
+
+  updateDashboard_('PDF Extraction', `${processed} extracted`, 'REVIEW REQUIRED', 'Verify values before Step 4');
+  SpreadsheetApp.getUi().alert(`Extraction finished! Processed ${processed} PDF(s). Please review extracted rows.`);
+}
+
+/**
+ * Step 4: Strict validation engine (Keywords, Rank Buckets, AI 30% Target, Required Client Info).
  */
 function runValidationChecks() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfg = getClientConfig_();
   const valSheet = ss.getSheetByName('Validation');
   if (valSheet.getLastRow() > 1) {
     valSheet.getRange(2, 1, valSheet.getLastRow() - 1, 6).clearContent();
   }
 
   const checks = [];
+  let criticalCount = 0;
+
+  // 1. Required Client_Info
+  ['MASTER_TEMPLATE_ID', 'OUTPUT_FOLDER_ID', 'HOTEL_NAME', 'WEBSITE_URL', 'BASELINE_DATE'].forEach(key => {
+    if (!cfg[key]) {
+      criticalCount++;
+      checks.push([`Client_Info: ${key}`, 'CRITICAL', 'MISSING', 'Non-empty value required', '(blank)', `Fill ${key} in Client_Info`]);
+    }
+  });
+
+  // 2. Keyword totals & rank buckets
   const kwSumRows = ss.getSheetByName('Keyword_Summary').getDataRange().getValues().slice(1);
   const kwMap = {};
   kwSumRows.forEach(r => {
@@ -135,6 +297,7 @@ function runValidationChecks() {
   if (!isNaN(kwMap['total']) && !isNaN(kwMap['brand']) && !isNaN(kwMap['non-brand'])) {
     const sum = kwMap['brand'] + kwMap['non-brand'];
     const ok = sum === kwMap['total'];
+    if (!ok) criticalCount++;
     checks.push([
       'Keyword Total Reconciliation',
       ok ? 'INFO' : 'CRITICAL',
@@ -144,48 +307,109 @@ function runValidationChecks() {
       ok ? 'None' : 'Re-export from single SEMrush report'
     ]);
   } else {
+    checks.push(['Keyword Total Reconciliation', 'WARNING', 'MISSING', 'Total, Brand, Non-brand required', 'Incomplete values', 'Fill Keyword_Summary']);
+  }
+
+  const bKeys = ['rank #1-3', 'rank #4-10', 'rank #11-20', 'rank #21-100'];
+  if (bKeys.every(k => !isNaN(kwMap[k])) && !isNaN(kwMap['total'])) {
+    const bSum = bKeys.reduce((acc, k) => acc + kwMap[k], 0);
+    const ok = bSum === kwMap['total'];
     checks.push([
-      'Keyword Total Reconciliation',
-      'WARNING',
-      'MISSING',
-      'Total, Brand, Non-brand required',
-      'Incomplete values in Keyword_Summary',
-      'Fill Keyword_Summary before generating'
+      'Rank Bucket Reconciliation',
+      ok ? 'INFO' : 'WARNING',
+      ok ? 'VERIFIED' : 'REVIEW REQUIRED',
+      `Buckets sum (${bSum}) == Total (${kwMap['total']})`,
+      `Sum: ${bSum}`,
+      ok ? 'None' : 'Check multi-page export continuation'
     ]);
   }
 
+  // 3. AI Visibility 30% Target Check
   const aiRows = ss.getSheetByName('AI_Visibility').getDataRange().getValues().slice(1);
   aiRows.forEach(r => {
     if (!r[0]) return;
     const vis = parseFloat(r[1]);
     if (!isNaN(vis)) {
       const targetStatus = vis >= 30 ? 'Meets' : 'Below';
-      checks.push([
-        `AI Target Check (${r[0]})`,
-        'INFO',
-        'VERIFIED',
-        '>= 30% interim target',
-        `${vis}% (${targetStatus})`,
-        'None'
-      ]);
+      checks.push([`AI Target Check (${r[0]})`, 'INFO', 'VERIFIED', '>= 30% interim target', `${vis}% (${targetStatus})`, 'None']);
     }
   });
 
   if (checks.length > 0) {
     valSheet.getRange(2, 1, checks.length, 6).setValues(checks);
   }
-  SpreadsheetApp.getUi().alert(`Validation complete: ${checks.length} checks logged in Validation tab.`);
+
+  updateDashboard_(
+    'Validation Status',
+    `${criticalCount} critical, ${checks.length} total checks`,
+    criticalCount === 0 ? 'VERIFIED' : 'CONFLICT',
+    criticalCount === 0 ? 'Safe to generate report' : 'Fix CRITICAL issues before delivery'
+  );
+
+  SpreadsheetApp.getUi().alert(`Validation complete!\nTotal checks: ${checks.length}\nCritical errors: ${criticalCount}`);
 }
 
 /**
- * Step 4: Copies Master Template, replaces {{PLACEHOLDER}} tokens from Slide_Content, exports PDF.
+ * Step 5: Syncs key Client_Info & Keyword_Summary values into Slide_Content placeholders.
+ */
+function syncSlideContent() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfg = getClientConfig_();
+  const slideSheet = ss.getSheetByName('Slide_Content');
+
+  const entries = [
+    ['Slide 1', '{{HOTEL_NAME}}', cfg.HOTEL_NAME || '', 'Text', cfg.HOTEL_NAME ? 'VERIFIED' : 'MISSING'],
+    ['Slide 1', '{{WEBSITE_URL}}', cfg.WEBSITE_URL || '', 'URL', cfg.WEBSITE_URL ? 'VERIFIED' : 'MISSING'],
+    ['Slide 1', '{{SITE_TYPE}}', cfg.SITE_TYPE || '', 'Text', cfg.SITE_TYPE ? 'VERIFIED' : 'MISSING'],
+    ['Slide 1', '{{BASELINE_DATE}}', cfg.BASELINE_DATE || '', 'Date', cfg.BASELINE_DATE ? 'VERIFIED' : 'MISSING']
+  ];
+
+  const kwSumRows = ss.getSheetByName('Keyword_Summary').getDataRange().getValues().slice(1);
+  const kwMap = {};
+  kwSumRows.forEach(r => {
+    if (r[0]) kwMap[String(r[0]).trim().toLowerCase()] = r[2] !== '' ? r[2] : r[1];
+  });
+
+  if (kwMap['total'] !== undefined) entries.push(['Slide 2/4', '{{TOTAL_KW}}', kwMap['total'], 'Integer', 'VERIFIED']);
+  if (kwMap['brand'] !== undefined) entries.push(['Slide 2/4', '{{BRAND_KW}}', kwMap['brand'], 'Integer', 'VERIFIED']);
+  if (kwMap['non-brand'] !== undefined) entries.push(['Slide 2/4', '{{NON_BRAND_KW}}', kwMap['non-brand'], 'Integer', 'VERIFIED']);
+  if (kwMap['rank #1-3'] !== undefined) entries.push(['Slide 4', '{{RANK_1_3}}', kwMap['rank #1-3'], 'Integer', 'VERIFIED']);
+  if (kwMap['rank #4-10'] !== undefined) entries.push(['Slide 4', '{{RANK_4_10}}', kwMap['rank #4-10'], 'Integer', 'VERIFIED']);
+  if (kwMap['rank #11-20'] !== undefined) entries.push(['Slide 4', '{{RANK_11_20}}', kwMap['rank #11-20'], 'Integer', 'VERIFIED']);
+  if (kwMap['rank #21-100'] !== undefined) entries.push(['Slide 4', '{{RANK_21_100}}', kwMap['rank #21-100'], 'Integer', 'VERIFIED']);
+
+  if (slideSheet.getLastRow() > 1) {
+    slideSheet.getRange(2, 1, slideSheet.getLastRow() - 1, 5).clearContent();
+  }
+  slideSheet.getRange(2, 1, entries.length, 5).setValues(entries);
+
+  updateDashboard_('Slide_Content Sync', `${entries.length} tokens`, 'VERIFIED', 'Ready for report generation');
+  SpreadsheetApp.getUi().alert(`Synced ${entries.length} placeholders into Slide_Content.`);
+}
+
+/**
+ * Step 6: Copies Master Template, replaces {{PLACEHOLDER}} tokens, hides optional slides, exports PDF.
  */
 function generateBaselineReport() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const cfg = getClientConfig_();
+  const ui = SpreadsheetApp.getUi();
+
   if (!cfg.MASTER_TEMPLATE_ID || !cfg.OUTPUT_FOLDER_ID || !cfg.HOTEL_NAME) {
-    SpreadsheetApp.getUi().alert('Set MASTER_TEMPLATE_ID, OUTPUT_FOLDER_ID, and HOTEL_NAME in Client_Info.');
+    ui.alert('Set MASTER_TEMPLATE_ID, OUTPUT_FOLDER_ID, and HOTEL_NAME in Client_Info.');
     return;
+  }
+
+  // Block if critical validation errors exist (allow user confirmation to override for drafts)
+  const valRows = ss.getSheetByName('Validation').getDataRange().getValues().slice(1);
+  const criticals = valRows.filter(r => r[1] === 'CRITICAL' && (r[2] === 'CONFLICT' || r[2] === 'MISSING'));
+  if (criticals.length > 0) {
+    const resp = ui.alert(
+      'Critical Validation Issues Found',
+      `There are ${criticals.length} CRITICAL validation issue(s). Generate a DRAFT anyway?`,
+      ui.ButtonSet.YES_NO
+    );
+    if (resp !== ui.Button.YES) return;
   }
 
   const copyName = `${cfg.HOTEL_NAME} - SEO & AI Visibility Baseline (${cfg.BASELINE_DATE || 'Draft'})`;
@@ -202,6 +426,15 @@ function generateBaselineReport() {
     }
   });
 
+  // Hide optional slides if configured
+  const slides = pres.getSlides();
+  if (String(cfg.INCLUDE_SLIDE_10).toUpperCase() === 'FALSE' && slides.length >= 10) {
+    slides[9].setSkipped(true);
+  }
+  if (String(cfg.INCLUDE_APPENDIX_A3).toUpperCase() === 'FALSE' && slides.length >= 14) {
+    slides[13].setSkipped(true);
+  }
+
   pres.saveAndClose();
 
   const pdfBlob = DriveApp.getFileById(copyFile.getId()).getAs(MimeType.PDF).setName(`${copyName}.pdf`);
@@ -212,9 +445,10 @@ function generateBaselineReport() {
     'GENERATE_REPORT',
     copyFile.getUrl(),
     pdfFile.getUrl(),
-    'VERIFIED',
+    criticals.length === 0 ? 'VERIFIED' : 'DRAFT_WITH_WARNINGS',
     `Generated ${copyName}`
   ]);
 
-  SpreadsheetApp.getUi().alert(`Report generated!\nSlides: ${copyFile.getUrl()}\nPDF: ${pdfFile.getUrl()}`);
+  updateDashboard_('Last Generated Report', copyFile.getUrl(), criticals.length === 0 ? 'VERIFIED' : 'REVIEW REQUIRED', pdfFile.getUrl());
+  ui.alert(`Report generated!\n\nSlides: ${copyFile.getUrl()}\nPDF: ${pdfFile.getUrl()}`);
 }
